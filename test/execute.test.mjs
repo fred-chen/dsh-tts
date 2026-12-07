@@ -117,6 +117,79 @@ await t("bad knob value in args: clear error, no request sent", async () => {
   assert.equal(lastRequest, null, "must fail before HTTP");
 });
 
+await t("base: voice defaults empty -> no voice key, server default_voice takes over", async () => {
+  globalThis.fetch = mkFetch({ "x-tts-voice": "vivian", "x-tts-voice-mode": "icl", "x-tts-model-kind": "base" });
+  cfgOverlay = { model: "Qwen3-TTS-12Hz-1.7B-Base", voice: "" };
+  try {
+    const result = await mkTool().execute({ text: "默认锚点" }, execCtx);
+    assert.ok(!("voice" in lastRequest), "empty voice must be JSON-omitted");
+    assert.equal(result.voiceUsed, "vivian");
+    assert.equal(result.voiceMode, "icl");
+    assert.ok(result.notes.some((s) => s.includes("default_voice")));
+  } finally { cfgOverlay = {}; }
+});
+
+await t("base: style anchor resolves, preset style language inferred", async () => {
+  globalThis.fetch = mkFetch({});
+  cfgOverlay = { model: "Qwen3-TTS-12Hz-1.7B-Base" };
+  try {
+    await mkTool().execute({ text: "播音腔测试", voice: "announcer_m" }, execCtx);
+  } finally { cfgOverlay = {}; }
+  assert.equal(lastRequest.voice, "announcer_m");
+  assert.equal(lastRequest.language, "Chinese", "profile language inferred");
+});
+
+await t("base: instructions dropped with note (server 400s on instruct)", async () => {
+  globalThis.fetch = mkFetch({});
+  lastRequest = null;
+  cfgOverlay = { model: "Qwen3-TTS-12Hz-1.7B-Base", instructions: "愤怒一点" };
+  try {
+    const result = await mkTool().execute({ text: "不该带 instruct" }, execCtx);
+    assert.ok(!("instruct" in lastRequest), "instruct must be dropped on base");
+    assert.ok(result.notes.some((s) => s.includes("instruct")), "note explains the drop");
+  } finally { cfgOverlay = {}; }
+});
+
+await t("base: headers parsed incl. truncated warning note", async () => {
+  globalThis.fetch = mkFetch({
+    "x-tts-voice": "inline", "x-tts-voice-mode": "xvec", "x-tts-prompt-cache": "miss",
+    "x-tts-max-new-tokens": "2048/auto", "x-tts-truncated": "true",
+  });
+  cfgOverlay = { model: "Qwen3-TTS-12Hz-1.7B-Base" };
+  try {
+    const result = await mkTool().execute({ text: "很长的话" }, execCtx);
+    assert.equal(result.voiceUsed, "inline");
+    assert.equal(result.voiceMode, "xvec");
+    assert.equal(result.promptCache, "miss");
+    assert.equal(result.tokenBudget, "2048/auto");
+    assert.equal(result.truncated, true);
+    assert.ok(result.notes.some((s) => s.includes("截断")));
+  } finally { cfgOverlay = {}; }
+});
+
+await t("base: local refAudio file is read and sent as base64", async () => {
+  globalThis.fetch = mkFetch({});
+  lastRequest = null;
+  const refFile = path.join(cwd, "ref.wav");
+  fs.writeFileSync(refFile, Buffer.from("RIFF fake wav bytes for the test"));
+  cfgOverlay = { model: "Qwen3-TTS-12Hz-1.7B-Base" };
+  try {
+    const result = await mkTool().execute({ text: "克隆", refAudio: "ref.wav", refText: "参考音频的文字稿", xVectorOnly: false }, execCtx);
+    assert.equal(typeof lastRequest.ref_audio, "string", "ref_audio must be a string (base64 here)");
+    assert.equal(Buffer.from(lastRequest.ref_audio, "base64").toString(), "RIFF fake wav bytes for the test");
+    assert.equal(lastRequest.ref_text, "参考音频的文字稿");
+    assert.equal(lastRequest.x_vector_only, false);
+    assert.ok(result.notes.some((s) => s.includes("base64")));
+  } finally { cfgOverlay = {}; }
+});
+
+await t("custom: instructions still sent as instruct (regression guard)", async () => {
+  globalThis.fetch = mkFetch({});
+  lastRequest = null;
+  await mkTool().execute({ text: "预置模型", model: "Qwen3-TTS-12Hz-1.7B-CustomVoice", voice: "uncle_fu", instructions: "愤怒" }, execCtx);
+  assert.equal(lastRequest.instruct, "愤怒");
+});
+
 await t("presentCall with optional args omitted is lossless", async () => {
   const tool = mkTool();
   const call = tool.presentCall({ text: "只给文本" });

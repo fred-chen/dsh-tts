@@ -1,7 +1,7 @@
 {
   "name": "dsh-tts",
-  "version": "0.1.5",
-  "description": "DeepSeek Harness 语音合成插件：调用 OpenAI 兼容 /v1/audio/speech 端点（默认 http://ai4090:8080/v1/audio，Qwen3-TTS），支持端点与模型自定义、CustomVoice 九大预置音色、instruct 风格指令，以及服务端生成旋钮（seed 可复现、talker/subtalker 采样、max_new_tokens、target_dbfs 电平对齐、speed 语速）的设置页缺省与单次调用覆盖。",
+  "version": "0.1.6",
+  "description": "DeepSeek Harness 语音合成插件：调用 OpenAI 兼容 /v1/audio/speech 端点（默认 http://ai395:8080/v1/audio，Qwen3-TTS），默认走 Base voice-clone 模型（voice=锚点名，含 12 个插件风格锚点与内联 ref_audio 克隆），兼容 CustomVoice 九大预置（instruct 风格）与 VoiceDesign（自由音色描述），生成参数（seed 可复现、talker/subtalker 采样、max_new_tokens、target_dbfs 电平对齐、speed 语速）支持服务端缺省 + 单次调用覆盖。",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -14,6 +14,7 @@
     "lib/index.js",
     "lib/core.js",
     "lib/client.js",
+    "scripts/provision-profiles.mjs",
     "cordis.patch.yml",
     "README.md",
     "README.zh.md",

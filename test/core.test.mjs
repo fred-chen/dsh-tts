@@ -2,23 +2,29 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import {
+  ANCHOR_NAME_RE,
   FORMATS,
   GEN_PARAMS,
+  PROFILE_REF_TEXT,
   VOICE_PRESETS,
+  VOICE_PROFILES,
   buildSpeechPayload,
   coerceGenValue,
   deriveModelsUrl,
   deriveSpeechUrl,
   deriveVoicesUrl,
   formatApiError,
+  isBaseModel,
   isVoiceDesignModel,
   normalizeEndpoint,
   normalizeFormat,
   normalizeSampleRate,
   normalizeVoice,
+  normalizeVoiceEntries,
   outputFileName,
   parseExtraParams,
   pickAudioModels,
+  profileRenderRequest,
   resolveGenParams,
   sanitizeGenConfig,
   textSlug,
@@ -198,6 +204,64 @@ t("gen: sanitize stores canonical strings", () => {
 t("gen: sanitize reports invalid", () => {
   const { errors } = sanitizeGenConfig({ topP: "2" });
   assert.equal(errors.length, 1);
+});
+
+// ---- Base voice-clone / 风格锚点（v0.1.6）
+t("base model detection", () => {
+  assert.ok(isBaseModel("Qwen3-TTS-12Hz-1.7B-Base"));
+  assert.ok(isBaseModel("qwen3-tts-clone"));
+  assert.ok(!isBaseModel("Qwen3-TTS-12Hz-1.7B-CustomVoice"));
+  assert.ok(!isBaseModel("qwen3-tts-presets"));
+  assert.ok(!isBaseModel("Qwen3-TTS-12Hz-1.7B-VoiceDesign"));
+});
+t("profiles: 12 entries, anchor-safe names, valid source presets", () => {
+  const ids = Object.keys(VOICE_PROFILES);
+  assert.equal(ids.length, 12);
+  for (const id of ids) {
+    assert.ok(ANCHOR_NAME_RE.test(id), `${id} must match server ANCHOR_NAME_RE`);
+    const p = VOICE_PROFILES[id];
+    assert.ok(VOICE_PRESETS[p.preset], `${id}.preset must be a CustomVoice preset`);
+    assert.ok(p.instruct && p.desc && p.language);
+  }
+});
+t("profiles: normalizeVoice folds style anchor ids", () => {
+  const r = normalizeVoice("Announcer_M");
+  assert.equal(r.voice, "announcer_m");
+  assert.equal(r.preset, true);
+  assert.equal(r.inferredLanguage, "Chinese");
+});
+t("profiles: render request is a valid CustomVoice speech payload", () => {
+  const req = profileRenderRequest("elder_f");
+  assert.equal(req.model, "qwen3-tts-presets");
+  assert.equal(req.voice, "serena");
+  assert.equal(req.input, PROFILE_REF_TEXT);
+  assert.ok(req.instruct.includes("七十岁"));
+  assert.equal(req.seed, 42);
+  assert.throws(() => profileRenderRequest("nope"));
+});
+t("profiles: shared ref text fits the 1-30s window", () => {
+  // ~3.5 codec tokens/char, 12.5 frames/s -> seconds ~= chars*3.5/12.5
+  const sec = (PROFILE_REF_TEXT.length * 3.5) / 12.5;
+  assert.ok(sec > 4 && sec < 28, `est ${sec.toFixed(1)}s out of range`);
+});
+t("payload: inline clone fields wire names", () => {
+  const p = buildSpeechPayload({ model: "m", input: "x", voice: "vivian", format: "wav", refAudio: "Zm9v", refText: "文本", xVectorOnly: false });
+  assert.equal(p.ref_audio, "Zm9v");
+  assert.equal(p.ref_text, "文本");
+  assert.equal(p.x_vector_only, false, "false must survive (xvec opt-out)");
+  const p2 = buildSpeechPayload({ model: "m", input: "x", voice: "vivian", format: "wav" });
+  assert.ok(!("ref_audio" in p2) && !("ref_text" in p2) && !("x_vector_only" in p2));
+});
+t("payload: empty voice key is JSON-omitted (server default_voice takes over)", () => {
+  const json = JSON.parse(JSON.stringify(buildSpeechPayload({ model: "m", input: "x", voice: "", format: "wav" })));
+  assert.ok(!("voice" in json));
+});
+t("normalizeVoiceEntries: base structured + custom string lists", () => {
+  const base = normalizeVoiceEntries({ kind: "base", voices: [{ name: "vivian", icl: true, seconds: 12.3, language: "Chinese", source: "x" }] });
+  assert.deepEqual(base[0], { name: "vivian", icl: true, x_vector_only: false, seconds: 12.3, language: "Chinese", source: "x" });
+  const custom = normalizeVoiceEntries({ kind: "custom_voice", voices: ["vivian", "ryan"] });
+  assert.deepEqual(custom.map((v) => v.name), ["vivian", "ryan"]);
+  assert.deepEqual(normalizeVoiceEntries({}), []);
 });
 
 // ---- 文件名

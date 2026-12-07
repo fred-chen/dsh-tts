@@ -1,24 +1,29 @@
 # dsh-tts — 语音合成
 #
 # 注册宿主插件行（设置桥 /api/dsh-tts/*、tts_generate 工具、音频流路由都在这一行里）。
-# 默认端点按当前环境设为 http://ai4090:8080/v1/audio（OpenAI 兼容 TTS，llama-swap 代理）。
+# 默认端点按当前环境设为 http://ai395:8080/v1/audio（OpenAI 兼容 TTS，llama-swap 代理）。
 # apiKey 是 secret 字段，保存后设置页只显示“已保存”，不回传明文。
 #
-# model 可选（取决于服务端加载了哪个 checkpoint）：
-#   Qwen3-TTS-12Hz-1.7B-CustomVoice    预置音色 + instruct 调风格（推荐）
+# model：
+#   Qwen3-TTS-12Hz-1.7B-Base           voice-clone 主入口（推荐默认）：voice 指锚点
+#     （服务端 /home/fred/tts-anchors，default_voice=vivian；9 个预置名 + 插件风格
+#     锚点 announcer_m/f young_m/f middle_m/f elder_m/f bright_m/f lively_m/f，
+#     后者需先跑 scripts/provision-profiles.mjs 开通），或 ref_audio 内联克隆。
 #   Qwen3-TTS-12Hz-1.7B-VoiceDesign    voice 字段填自由音色描述
+#   Qwen3-TTS-12Hz-1.7B-CustomVoice    9 预置 + instruct；ai395 上 unlisted，
+#     模型名不可路由，只能用别名 qwen3-tts-presets；与 Base 互斥不同时驻留。
 # sampleRate 0 表示使用服务端原生采样率。
 # 生成参数（seed/temperature/topP/topK/doSample/repetitionPenalty/subtalker*/
 # maxNewTokens/targetDbfs/truePeakDbfs/speed）都是字符串，"" = 不发送、
-# 跟随服务端 llama-swap env 里的部署默认（ai395: seed=42, temperature=0.5,
-# top_p=0.9, top_k=40, subtalker_temperature=0.4, target_dbfs=-19, true_peak=-1.5）。
+# 跟随服务端 llama-swap env 里的部署默认（ai395 Base: seed=42, temperature=0.7,
+# target_dbfs=-19, true_peak_dbfs=-1.5, token 预算 128+6/字封顶 2048）。
 - insert:
     - id: dsh-tts
       name: dsh-tts
       config:
         enabled: true
-        endpoint: http://ai4090:8080/v1/audio
-        model: Qwen3-TTS-12Hz-1.7B-CustomVoice
+        endpoint: http://ai395:8080/v1/audio
+        model: Qwen3-TTS-12Hz-1.7B-Base
         voice: uncle_fu
         language: ""
         instructions: ""
