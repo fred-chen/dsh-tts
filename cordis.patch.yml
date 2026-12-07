@@ -5,9 +5,13 @@
 # apiKey 是 secret 字段，保存后设置页只显示“已保存”，不回传明文。
 #
 # model 可选（取决于服务端加载了哪个 checkpoint）：
-#   Qwen3-TTS-12Hz-1.7B-CustomVoice    预置音色 + instructions 调风格（推荐）
+#   Qwen3-TTS-12Hz-1.7B-CustomVoice    预置音色 + instruct 调风格（推荐）
 #   Qwen3-TTS-12Hz-1.7B-VoiceDesign    voice 字段填自由音色描述
 # sampleRate 0 表示使用服务端原生采样率。
+# 生成参数（seed/temperature/topP/topK/doSample/repetitionPenalty/subtalker*/
+# maxNewTokens/targetDbfs/truePeakDbfs/speed）都是字符串，"" = 不发送、
+# 跟随服务端 llama-swap env 里的部署默认（ai395: seed=42, temperature=0.5,
+# top_p=0.9, top_k=40, subtalker_temperature=0.4, target_dbfs=-19, true_peak=-1.5）。
 - insert:
     - id: dsh-tts
       name: dsh-tts
@@ -22,3 +26,17 @@
         sampleRate: 0
         outputDir: .dsh-tts
         timeoutSec: 300
+        seed: ""
+        temperature: ""
+        topP: ""
+        topK: ""
+        doSample: ""
+        repetitionPenalty: ""
+        subtalkerTemperature: ""
+        subtalkerTopP: ""
+        subtalkerTopK: ""
+        subtalkerDoSample: ""
+        maxNewTokens: ""
+        targetDbfs: ""
+        truePeakDbfs: ""
+        speed: ""

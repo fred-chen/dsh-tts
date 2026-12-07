@@ -2,8 +2,11 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import {
+  FORMATS,
+  GEN_PARAMS,
   VOICE_PRESETS,
   buildSpeechPayload,
+  coerceGenValue,
   deriveModelsUrl,
   deriveSpeechUrl,
   deriveVoicesUrl,
@@ -16,6 +19,8 @@ import {
   outputFileName,
   parseExtraParams,
   pickAudioModels,
+  resolveGenParams,
+  sanitizeGenConfig,
   textSlug,
 } from "../lib/core.js";
 
@@ -82,27 +87,117 @@ t("voicedesign detection", () => {
 
 // ---- payload
 t("payload: omits empty optional fields", () => {
-  const p = buildSpeechPayload({ model: "m", input: "hi", voice: "aiden", language: "", instructions: "", format: "wav", sampleRate: 0 });
+  const p = buildSpeechPayload({ model: "m", input: "hi", voice: "aiden", language: "", instruct: "", format: "wav", sampleRate: 0 });
   assert.deepEqual(p, { model: "m", input: "hi", voice: "aiden", response_format: "wav" });
 });
-t("payload: includes all fields + extra merge", () => {
-  const p = buildSpeechPayload({ model: "m", input: "你好", voice: "uncle_fu", language: "Chinese", instructions: "慢一点", format: "mp3", sampleRate: 24000, extra: { temperature: 0.3 } });
-  assert.deepEqual(p, { model: "m", input: "你好", voice: "uncle_fu", response_format: "mp3", language: "Chinese", instructions: "慢一点", sample_rate: 24000, temperature: 0.3 });
+t("payload: style instruction goes out as `instruct` (server wire name)", () => {
+  const p = buildSpeechPayload({ model: "m", input: "你好", voice: "uncle_fu", language: "Chinese", instruct: "慢一点", format: "mp3", sampleRate: 0 });
+  assert.equal(p.instruct, "慢一点");
+  assert.ok(!("instructions" in p), "must not send the old `instructions` field");
+});
+t("payload: gen wire merged, extra wins last", () => {
+  const p = buildSpeechPayload({ model: "m", input: "你好", voice: "uncle_fu", language: "Chinese", instruct: "慢一点", format: "mp3", sampleRate: 24000, gen: { temperature: 0.3, seed: 7 }, extra: { temperature: 0.9 } });
+  assert.deepEqual(p, { model: "m", input: "你好", voice: "uncle_fu", response_format: "mp3", language: "Chinese", instruct: "慢一点", sample_rate: 24000, temperature: 0.9, seed: 7 });
 });
 t("extraParams: parse json string", () => assert.deepEqual(parseExtraParams('{"seed":7}'), { seed: 7 }));
 t("extraParams: rejects array", () => assert.throws(() => parseExtraParams("[1,2]")));
 t("extraParams: rejects bad json", () => assert.throws(() => parseExtraParams("{oops")));
 
 // ---- format / sample rate
-t("format: defaults and validation", () => {
+t("format: defaults and validation (pcm/aac/opus no longer accepted)", () => {
+  assert.deepEqual(FORMATS, ["wav", "mp3", "flac", "ogg"]);
   assert.equal(normalizeFormat(""), "wav");
   assert.equal(normalizeFormat("MP3"), "mp3");
+  assert.equal(normalizeFormat("ogg"), "ogg");
+  assert.throws(() => normalizeFormat("pcm"));
+  assert.throws(() => normalizeFormat("opus"));
   assert.throws(() => normalizeFormat("ogg-vorbis"));
 });
 t("sampleRate: 0/8000/24000 only", () => {
   assert.equal(normalizeSampleRate(""), 0);
   assert.equal(normalizeSampleRate(24000), 24000);
   assert.throws(() => normalizeSampleRate(48000));
+});
+
+// ---- 生成旋钮：wire 名对齐服务端（错一个大小写就被 pydantic 静默吞掉）
+t("gen: wire names match qwen3-tts-server.py exactly", () => {
+  const wire = Object.fromEntries(GEN_PARAMS.map((d) => [d.key, d.wire]));
+  assert.deepEqual(wire, {
+    seed: "seed", temperature: "temperature", topP: "top_p", topK: "top_k",
+    doSample: "do_sample", repetitionPenalty: "repetition_penalty",
+    subtalkerTemperature: "subtalker_temperature", subtalkerTopP: "subtalker_top_p",
+    subtalkerTopK: "subtalker_top_k", subtalkerDoSample: "subtalker_dosample",
+    maxNewTokens: "max_new_tokens", targetDbfs: "target_dbfs",
+    truePeakDbfs: "true_peak_dbfs", speed: "speed",
+  });
+});
+t("gen: coerce seeds", () => {
+  const seed = GEN_PARAMS.find((d) => d.key === "seed");
+  assert.equal(coerceGenValue(seed, 7), 7);
+  assert.equal(coerceGenValue(seed, "42"), 42);
+  assert.equal(coerceGenValue(seed, "random"), "random");
+  assert.equal(coerceGenValue(seed, -1), -1);
+  assert.throws(() => coerceGenValue(seed, -2));
+  assert.throws(() => coerceGenValue(seed, 1.5));
+});
+t("gen: coerce typed ranges", () => {
+  const byKey = Object.fromEntries(GEN_PARAMS.map((d) => [d.key, d]));
+  assert.equal(coerceGenValue(byKey.temperature, 0), 0);
+  assert.throws(() => coerceGenValue(byKey.temperature, -0.1));
+  assert.throws(() => coerceGenValue(byKey.topP, 0));     // (0,1]
+  assert.equal(coerceGenValue(byKey.topP, 1), 1);
+  assert.throws(() => coerceGenValue(byKey.topP, 1.2));
+  assert.throws(() => coerceGenValue(byKey.topK, 0));     // int>=1
+  assert.throws(() => coerceGenValue(byKey.topK, 2.5));
+  assert.equal(coerceGenValue(byKey.doSample, "true"), true);
+  assert.equal(coerceGenValue(byKey.doSample, false), false);
+  assert.throws(() => coerceGenValue(byKey.doSample, "maybe"));
+  assert.throws(() => coerceGenValue(byKey.repetitionPenalty, 0)); // >0
+  assert.equal(coerceGenValue(byKey.targetDbfs, -19), -19);
+  assert.equal(coerceGenValue(byKey.targetDbfs, 0), 0);   // <=0
+  assert.throws(() => coerceGenValue(byKey.targetDbfs, 1));
+  assert.throws(() => coerceGenValue(byKey.speed, 0));     // (0,4]
+  assert.equal(coerceGenValue(byKey.speed, 2), 2);
+});
+t("gen: resolve priority args > cfg > omit", () => {
+  const cfg = { temperature: "0.5", seed: "42", topP: "0.9" };
+  const args = { temperature: 0.8 }; // args wins
+  const { wire, applied } = resolveGenParams({ args, cfg, notes: [], rollSeed: () => 1 });
+  assert.equal(wire.temperature, 0.8);   // from args
+  assert.equal(wire.seed, 42);           // from cfg
+  assert.equal(wire.top_p, 0.9);         // from cfg
+  assert.deepEqual(applied.sort(), ["seed=42", "temperature=0.8", "top_p=0.9"]);
+  // neither source => absent
+  const { wire: w2 } = resolveGenParams({ args: {}, cfg: {}, notes: [] });
+  assert.ok(!("temperature" in w2));
+});
+t("gen: seed random sentinel rolls via rollSeed", () => {
+  const args = { seed: -1 };
+  const { wire } = resolveGenParams({ args, cfg: {}, notes: [], rollSeed: () => 12345 });
+  assert.equal(wire.seed, 12345);
+  const cfgRandom = { seed: "random" };
+  const r2 = resolveGenParams({ args: {}, cfg: cfgRandom, notes: [], rollSeed: () => 777 });
+  assert.equal(r2.wire.seed, 777);
+});
+t("gen: bad arg throws, bad cfg demoted to note", () => {
+  assert.throws(() => resolveGenParams({ args: { topK: 0 }, cfg: {}, notes: [] }));
+  const notes = [];
+  const { wire } = resolveGenParams({ args: {}, cfg: { topK: "abc" }, notes });
+  assert.ok(!("top_k" in wire));
+  assert.equal(notes.length, 1);
+});
+t("gen: sanitize stores canonical strings", () => {
+  const { values, errors } = sanitizeGenConfig({ seed: "42", temperature: 0.5, doSample: true, topP: "", topK: "40" });
+  assert.deepEqual(errors, []);
+  assert.equal(values.seed, "42");
+  assert.equal(values.temperature, "0.5");
+  assert.equal(values.doSample, "true");
+  assert.equal(values.topP, "");
+  assert.equal(values.topK, "40");
+});
+t("gen: sanitize reports invalid", () => {
+  const { errors } = sanitizeGenConfig({ topP: "2" });
+  assert.equal(errors.length, 1);
 });
 
 // ---- 文件名
